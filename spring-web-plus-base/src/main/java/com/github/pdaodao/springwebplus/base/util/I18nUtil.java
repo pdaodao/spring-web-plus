@@ -2,12 +2,14 @@ package com.github.pdaodao.springwebplus.base.util;
 
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.stereotype.Component;
 
 import java.util.Locale;
 
 /**
  * i18n 国际化工具类
  */
+@Component
 public class I18nUtil {
 
     private static MessageSource messageSource;
