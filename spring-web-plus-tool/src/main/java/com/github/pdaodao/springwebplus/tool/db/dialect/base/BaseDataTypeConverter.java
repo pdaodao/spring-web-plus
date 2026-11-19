@@ -106,6 +106,11 @@ public class BaseDataTypeConverter implements DataTypeConverter {
         if(DataType.GEOMETRY == dataType){
             return fieldDDLGeometry(columnInfo);
         }
+        // 地理位置
+        if(DataType.POLYGON == dataType){
+            return fieldDDLPolygon(columnInfo);
+        }
+
         // 整数类型
         if (dataType.isIntFamily()) {
             return fieldDDLInt(columnInfo);
@@ -191,6 +196,11 @@ public class BaseDataTypeConverter implements DataTypeConverter {
     public FieldTypeNameWrap fieldDDLGeometry(final TableField columnInfo) {
         return FieldTypeNameWrap.of("GEOMETRY", null);
     }
+
+    public FieldTypeNameWrap fieldDDLPolygon(final TableField columnInfo) {
+        return FieldTypeNameWrap.of("POLYGON SRID 4326", null);
+    }
+
 
     /**
      * json类型

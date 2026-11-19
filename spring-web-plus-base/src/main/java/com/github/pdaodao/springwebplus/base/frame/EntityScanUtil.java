@@ -320,6 +320,10 @@ public class EntityScanUtil {
             ff.setTypeName("datetime");
             return ff;
         }
+        if(propDesc.getFieldClass().getSimpleName().equalsIgnoreCase("polygon")){
+            ff.setDataType(DataType.POLYGON);
+            ff.setTypeName("POLYGON");
+        }
         // 枚举类型
         if (propDesc.getFieldClass().isEnum()) {
             ff.setIsAuto(false);

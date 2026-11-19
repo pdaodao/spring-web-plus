@@ -60,6 +60,8 @@ public enum DataType {
      * 地理位置类型
      */
     GEOMETRY,
+
+    POLYGON,
     /**
      * 文件
      */
