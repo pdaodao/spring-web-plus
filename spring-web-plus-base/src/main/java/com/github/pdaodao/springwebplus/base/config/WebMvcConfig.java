@@ -75,7 +75,10 @@ public class WebMvcConfig implements WebMvcConfigurer {
             final String dateTimeFormat = sysDateTimeFormatOption.isPresent() ? sysDateTimeFormatOption.get().datetimeFormat() : "yyyy-MM-dd HH:mm:ss";
             builder.simpleDateFormat(dateTimeFormat);
             builder.failOnUnknownProperties(false);
-            builder.modules(new JavaTimeModule());
+            // 用 modules(Consumer) 追加，不要用 modules(...)/modulesToInstall(...)——
+            // 后者会覆盖整个 module 列表，把 Spring Boot 已注册的 JtsModule 等业务 Module bean 冲掉，
+            // 导致 Polygon 等类型反序列化失败 / 序列化递归爆栈。
+            builder.modules(list -> list.add(new JavaTimeModule()));
             builder.timeZone("Asia/Shanghai");
             builder.featuresToEnable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_AS_NULL);
             builder.featuresToEnable(SerializationFeature.WRITE_ENUMS_USING_TO_STRING);
