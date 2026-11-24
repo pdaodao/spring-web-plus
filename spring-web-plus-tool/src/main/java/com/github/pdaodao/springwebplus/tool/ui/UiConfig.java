@@ -1,5 +1,6 @@
 package com.github.pdaodao.springwebplus.tool.ui;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -9,6 +10,7 @@ import java.util.Map;
 
 @Data
 @Schema(description = "页面-组件配置")
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class UiConfig {
     @Schema(description = "组件变量模型名称v-model变量名")
     private String field;

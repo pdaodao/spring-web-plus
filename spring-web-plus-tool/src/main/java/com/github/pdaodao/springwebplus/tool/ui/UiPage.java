@@ -22,6 +22,9 @@ public class UiPage {
     @Schema(description = "页面变量")
     private List<UiParam> variables = ListUtil.empty();
 
+    @Schema(description = "页面接收的URL外部参数（query参数声明，可在接口调用时透传）")
+    private List<UiParam> urlParams = ListUtil.empty();
+
     @Schema(description = "接口")
     private List<UiApi> apis = ListUtil.empty();
 

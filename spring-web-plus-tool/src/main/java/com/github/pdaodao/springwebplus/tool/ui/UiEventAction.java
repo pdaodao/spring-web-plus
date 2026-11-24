@@ -1,5 +1,6 @@
 package com.github.pdaodao.springwebplus.tool.ui;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -7,6 +8,7 @@ import java.util.List;
 
 @Data
 @Schema(description = "事件联动")
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class UiEventAction {
     @Schema(description = "事件类型")
     private String event;
