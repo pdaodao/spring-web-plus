@@ -2,458 +2,513 @@ package com.github.pdaodao.springwebplus.base.util;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import org.redisson.api.*;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.serializer.Jackson2JsonRedisSerializer;
+import org.springframework.data.redis.serializer.RedisSerializer;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.Collection;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
+import java.util.concurrent.TimeUnit;
 
 /**
- * redis 工具类
- * 拷贝自 ruoyi-ai
+ * Redis 操作工具类（基于 Spring Data Redis 的 StringRedisTemplate）
+ *
+ * <p>value 统一以字符串存储：String / 基本类型原样存，对象通过容器中的 Jackson2JsonRedisSerializer
+ * 转成带类型信息的 JSON 文本。{@link #get(String)} 返回原始字符串，{@link #get(String, Class)} 负责反序列化成对象。</p>
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
-@SuppressWarnings(value = {"unchecked", "rawtypes"})
+@SuppressWarnings(value = {"unchecked"})
 public class RedisUtils {
 
-    private static final RedissonClient CLIENT = SpringUtil.getBean(RedissonClient.class);
+    private static final String REDIS_TEMPLATE_BEAN = "stringRedisTemplate";
 
     /**
-     * 限流
-     *
-     * @param key          限流key
-     * @param rateType     限流类型
-     * @param rate         速率
-     * @param rateInterval 速率间隔
-     * @return -1 表示失败
+     * 获取底层 StringRedisTemplate，便于扩展更复杂的操作
      */
-    public static long rateLimiter(String key, RateType rateType, int rate, int rateInterval) {
-        RRateLimiter rateLimiter = CLIENT.getRateLimiter(key);
-        rateLimiter.trySetRate(rateType, rate, rateInterval, RateIntervalUnit.SECONDS);
-        if (rateLimiter.tryAcquire()) {
-            return rateLimiter.availablePermits();
-        } else {
-            return -1L;
+    public static StringRedisTemplate getRedisTemplate() {
+        return SpringUtil.getBean(REDIS_TEMPLATE_BEAN, StringRedisTemplate.class);
+    }
+
+    /**
+     * 复用 RedisCacheConfig 中已配置好（开启 default typing）的 Jackson 序列化器
+     */
+    private static Jackson2JsonRedisSerializer<Object> jsonSerializer() {
+        return (Jackson2JsonRedisSerializer<Object>) SpringUtil.getBean(Jackson2JsonRedisSerializer.class);
+    }
+
+    /**
+     * 把任意值转成可存入 Redis 的字符串：简单类型原样存，对象转 JSON
+     */
+    private static String serialize(Object value) {
+        if (value == null) {
+            return null;
         }
+        if (value instanceof String) {
+            return (String) value;
+        }
+        if (value instanceof Number || value instanceof Boolean || value instanceof Character || value instanceof Enum<?>) {
+            return value.toString();
+        }
+        return new String(jsonSerializer().serialize(value), StandardCharsets.UTF_8);
     }
 
     /**
-     * 获取客户端实例
+     * 把取出的字符串还原成对象：JSON 对象/数组反序列化，其余按原字符串返回
      */
-    public static RedissonClient getClient() {
-        return CLIENT;
-    }
-
-    /**
-     * 发布通道消息
-     *
-     * @param channelKey 通道key
-     * @param msg        发送数据
-     * @param consumer   自定义处理
-     */
-    public static <T> void publish(String channelKey, T msg, Consumer<T> consumer) {
-        RTopic topic = CLIENT.getTopic(channelKey);
-        topic.publish(msg);
-        consumer.accept(msg);
-    }
-
-    public static <T> void publish(String channelKey, T msg) {
-        RTopic topic = CLIENT.getTopic(channelKey);
-        topic.publish(msg);
-    }
-
-    /**
-     * 订阅通道接收消息
-     *
-     * @param channelKey 通道key
-     * @param clazz      消息类型
-     * @param consumer   自定义处理
-     */
-    public static <T> void subscribe(String channelKey, Class<T> clazz, Consumer<T> consumer) {
-        RTopic topic = CLIENT.getTopic(channelKey);
-        topic.addListener(clazz, (channel, msg) -> consumer.accept(msg));
-    }
-
-    /**
-     * 缓存基本的对象，Integer、String、实体类等
-     *
-     * @param key   缓存的键值
-     * @param value 缓存的值
-     */
-    public static <T> void setCacheObject(final String key, final T value) {
-        setCacheObject(key, value, false);
-    }
-
-    /**
-     * 缓存基本的对象，保留当前对象 TTL 有效期
-     *
-     * @param key       缓存的键值
-     * @param value     缓存的值
-     * @param isSaveTtl 是否保留TTL有效期(例如: set之前ttl剩余90 set之后还是为90)
-     * @since Redis 6.X 以上使用 setAndKeepTTL 兼容 5.X 方案
-     */
-    public static <T> void setCacheObject(final String key, final T value, final boolean isSaveTtl) {
-        RBucket<T> bucket = CLIENT.getBucket(key);
-        if (isSaveTtl) {
+    private static Object deserialize(String value) {
+        if (value == null) {
+            return null;
+        }
+        final String trimmed = value.trim();
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             try {
-                bucket.setAndKeepTTL(value);
+                return jsonSerializer().deserialize(value.getBytes(StandardCharsets.UTF_8));
             } catch (Exception e) {
-                long timeToLive = bucket.remainTimeToLive();
-                setCacheObject(key, value, Duration.ofMillis(timeToLive));
+                return value;
             }
-        } else {
-            bucket.set(value);
         }
+        return value;
     }
 
     /**
-     * 缓存基本的对象，Integer、String、实体类等
-     *
-     * @param key      缓存的键值
-     * @param value    缓存的值
-     * @param duration 时间
+     * 把取出的字符串还原成指定类型：简单类型直接转换，其余按 JSON 反序列化
      */
-    public static <T> void setCacheObject(final String key, final T value, final Duration duration) {
-        RBatch batch = CLIENT.createBatch();
-        RBucketAsync<T> bucket = batch.getBucket(key);
-        bucket.setAsync(value);
-        bucket.expireAsync(duration);
-        batch.execute();
-    }
-
-    /**
-     * 注册对象监听器
-     * <p>
-     * key 监听器需开启 `notify-keyspace-events` 等 redis 相关配置
-     *
-     * @param key      缓存的键值
-     * @param listener 监听器配置
-     */
-    public static <T> void addObjectListener(final String key, final ObjectListener listener) {
-        RBucket<T> result = CLIENT.getBucket(key);
-        result.addListener(listener);
-    }
-
-    /**
-     * 设置有效时间
-     *
-     * @param key     Redis键
-     * @param timeout 超时时间
-     * @return true=设置成功；false=设置失败
-     */
-    public static boolean expire(final String key, final long timeout) {
-        return expire(key, Duration.ofSeconds(timeout));
-    }
-
-    /**
-     * 设置有效时间
-     *
-     * @param key      Redis键
-     * @param duration 超时时间
-     * @return true=设置成功；false=设置失败
-     */
-    public static boolean expire(final String key, final Duration duration) {
-        RBucket rBucket = CLIENT.getBucket(key);
-        return rBucket.expire(duration);
-    }
-
-    /**
-     * 获得缓存的基本对象。
-     *
-     * @param key 缓存键值
-     * @return 缓存键值对应的数据
-     */
-    public static <T> T getCacheObject(final String key) {
-        RBucket<T> rBucket = CLIENT.getBucket(key);
-        return rBucket.get();
-    }
-
-    /**
-     * 获得key剩余存活时间
-     *
-     * @param key 缓存键值
-     * @return 剩余存活时间
-     */
-    public static <T> long getTimeToLive(final String key) {
-        RBucket<T> rBucket = CLIENT.getBucket(key);
-        return rBucket.remainTimeToLive();
-    }
-
-    /**
-     * 删除单个对象
-     *
-     * @param key 缓存的键值
-     */
-    public static boolean deleteObject(final String key) {
-        return CLIENT.getBucket(key).delete();
-    }
-
-    /**
-     * 删除集合对象
-     *
-     * @param collection 多个对象
-     */
-    public static void deleteObject(final Collection collection) {
-        RBatch batch = CLIENT.createBatch();
-        collection.forEach(t -> {
-            batch.getBucket(t.toString()).deleteAsync();
-        });
-        batch.execute();
-    }
-
-    /**
-     * 检查缓存对象是否存在
-     *
-     * @param key 缓存的键值
-     */
-    public static boolean isExistsObject(final String key) {
-        return CLIENT.getBucket(key).isExists();
-    }
-
-    /**
-     * 缓存List数据
-     *
-     * @param key      缓存的键值
-     * @param dataList 待缓存的List数据
-     * @return 缓存的对象
-     */
-    public static <T> boolean setCacheList(final String key, final List<T> dataList) {
-        RList<T> rList = CLIENT.getList(key);
-        return rList.addAll(dataList);
-    }
-
-    /**
-     * 注册List监听器
-     * <p>
-     * key 监听器需开启 `notify-keyspace-events` 等 redis 相关配置
-     *
-     * @param key      缓存的键值
-     * @param listener 监听器配置
-     */
-    public static <T> void addListListener(final String key, final ObjectListener listener) {
-        RList<T> rList = CLIENT.getList(key);
-        rList.addListener(listener);
-    }
-
-    /**
-     * 获得缓存的list对象
-     *
-     * @param key 缓存的键值
-     * @return 缓存键值对应的数据
-     */
-    public static <T> List<T> getCacheList(final String key) {
-        RList<T> rList = CLIENT.getList(key);
-        return rList.readAll();
-    }
-
-    /**
-     * 缓存Set
-     *
-     * @param key     缓存键值
-     * @param dataSet 缓存的数据
-     * @return 缓存数据的对象
-     */
-    public static <T> boolean setCacheSet(final String key, final Set<T> dataSet) {
-        RSet<T> rSet = CLIENT.getSet(key);
-        return rSet.addAll(dataSet);
-    }
-
-    /**
-     * 注册Set监听器
-     * <p>
-     * key 监听器需开启 `notify-keyspace-events` 等 redis 相关配置
-     *
-     * @param key      缓存的键值
-     * @param listener 监听器配置
-     */
-    public static <T> void addSetListener(final String key, final ObjectListener listener) {
-        RSet<T> rSet = CLIENT.getSet(key);
-        rSet.addListener(listener);
-    }
-
-    /**
-     * 获得缓存的set
-     *
-     * @param key 缓存的key
-     * @return set对象
-     */
-    public static <T> Set<T> getCacheSet(final String key) {
-        RSet<T> rSet = CLIENT.getSet(key);
-        return rSet.readAll();
-    }
-
-    /**
-     * 缓存Map
-     *
-     * @param key     缓存的键值
-     * @param dataMap 缓存的数据
-     */
-    public static <T> void setCacheMap(final String key, final Map<String, T> dataMap) {
-        if (dataMap != null) {
-            RMap<String, T> rMap = CLIENT.getMap(key);
-            rMap.putAll(dataMap);
+    private static <T> T deserialize(String value, Class<T> type) {
+        if (value == null) {
+            return null;
         }
+        if (type == String.class) {
+            return (T) value;
+        }
+        if (type == Integer.class || type == int.class) {
+            return (T) Integer.valueOf(value);
+        }
+        if (type == Long.class || type == long.class) {
+            return (T) Long.valueOf(value);
+        }
+        if (type == Double.class || type == double.class) {
+            return (T) Double.valueOf(value);
+        }
+        if (type == Float.class || type == float.class) {
+            return (T) Float.valueOf(value);
+        }
+        if (type == Boolean.class || type == boolean.class) {
+            return (T) Boolean.valueOf(value);
+        }
+        final Object obj = jsonSerializer().deserialize(value.getBytes(StandardCharsets.UTF_8));
+        return obj == null ? null : type.cast(obj);
     }
 
+    private static String[] toStrings(Object[] values) {
+        if (values == null) {
+            return new String[0];
+        }
+        final String[] arr = new String[values.length];
+        for (int i = 0; i < values.length; i++) {
+            arr[i] = serialize(values[i]);
+        }
+        return arr;
+    }
+
+    // ---------------------------------------------------------------------
+    // 通用 / String
+    // ---------------------------------------------------------------------
+
     /**
-     * 注册Map监听器
-     * <p>
-     * key 监听器需开启 `notify-keyspace-events` 等 redis 相关配置
-     *
-     * @param key      缓存的键值
-     * @param listener 监听器配置
+     * 获取缓存值（原始字符串；对象请用 get(key, Class) 读取）
      */
-    public static <T> void addMapListener(final String key, final ObjectListener listener) {
-        RMap<String, T> rMap = CLIENT.getMap(key);
-        rMap.addListener(listener);
+    public static String get(String key) {
+        return getRedisTemplate().opsForValue().get(key);
     }
 
     /**
-     * 获得缓存的Map
-     *
-     * @param key 缓存的键值
-     * @return map对象
+     * 获取缓存值并反序列化为指定类型
      */
-    public static <T> Map<String, T> getCacheMap(final String key) {
-        RMap<String, T> rMap = CLIENT.getMap(key);
-        return rMap.getAll(rMap.keySet());
+    public static <T> T get(String key, Class<T> type) {
+        return deserialize(get(key), type);
     }
 
     /**
-     * 获得缓存Map的key列表
-     *
-     * @param key 缓存的键值
-     * @return key列表
+     * 获取缓存值的字符串形式（同 get）
      */
-    public static <T> Set<String> getCacheMapKeySet(final String key) {
-        RMap<String, T> rMap = CLIENT.getMap(key);
-        return rMap.keySet();
+    public static String getStr(String key) {
+        return get(key);
     }
 
     /**
-     * 往Hash中存入数据
-     *
-     * @param key   Redis键
-     * @param hKey  Hash键
-     * @param value 值
+     * 保存缓存值（永不过期）：String / 基本类型原样存，对象存 JSON
      */
-    public static <T> void setCacheMapValue(final String key, final String hKey, final T value) {
-        RMap<String, T> rMap = CLIENT.getMap(key);
-        rMap.put(hKey, value);
+    public static void put(String key, Object value) {
+        getRedisTemplate().opsForValue().set(key, serialize(value));
     }
 
     /**
-     * 获取Hash中的数据
-     *
-     * @param key  Redis键
-     * @param hKey Hash键
-     * @return Hash中的对象
+     * 保存缓存值并指定过期时间
      */
-    public static <T> T getCacheMapValue(final String key, final String hKey) {
-        RMap<String, T> rMap = CLIENT.getMap(key);
-        return rMap.get(hKey);
+    public static void put(String key, Object value, long timeout, TimeUnit unit) {
+        getRedisTemplate().opsForValue().set(key, serialize(value), timeout, unit);
     }
 
     /**
-     * 删除Hash中的数据
-     *
-     * @param key  Redis键
-     * @param hKey Hash键
-     * @return Hash中的对象
+     * 保存缓存值并指定过期时间
      */
-    public static <T> T delCacheMapValue(final String key, final String hKey) {
-        RMap<String, T> rMap = CLIENT.getMap(key);
-        return rMap.remove(hKey);
+    public static void put(String key, Object value, Duration timeout) {
+        getRedisTemplate().opsForValue().set(key, serialize(value), timeout);
     }
 
     /**
-     * 获取多个Hash中的数据
+     * 仅当 key 不存在时保存（SETNX），常用于分布式锁
      *
-     * @param key   Redis键
-     * @param hKeys Hash键集合
-     * @return Hash对象集合
+     * @return 是否设置成功
      */
-    public static <K, V> Map<K, V> getMultiCacheMapValue(final String key, final Set<K> hKeys) {
-        RMap<K, V> rMap = CLIENT.getMap(key);
-        return rMap.getAll(hKeys);
+    public static Boolean setIfAbsent(String key, Object value) {
+        return getRedisTemplate().opsForValue().setIfAbsent(key, serialize(value));
     }
 
     /**
-     * 设置原子值
+     * 仅当 key 不存在时保存，同时指定过期时间
      *
-     * @param key   Redis键
-     * @param value 值
+     * @return 是否设置成功
      */
-    public static void setAtomicValue(String key, long value) {
-        RAtomicLong atomic = CLIENT.getAtomicLong(key);
-        atomic.set(value);
+    public static Boolean setIfAbsent(String key, Object value, long timeout, TimeUnit unit) {
+        return getRedisTemplate().opsForValue().setIfAbsent(key, serialize(value), timeout, unit);
     }
 
     /**
-     * 获取原子值
+     * 删除一个或多个 key
      *
-     * @param key Redis键
-     * @return 当前值
+     * @return 删除的 key 数量
      */
-    public static long getAtomicValue(String key) {
-        RAtomicLong atomic = CLIENT.getAtomicLong(key);
-        return atomic.get();
+    public static Long evict(String... keys) {
+        if (keys == null || keys.length == 0) {
+            return 0L;
+        }
+        final Set<String> keySet = new HashSet<>();
+        for (String key : keys) {
+            keySet.add(key);
+        }
+        return getRedisTemplate().delete(keySet);
     }
 
     /**
-     * 递增原子值
-     *
-     * @param key Redis键
-     * @return 当前值
-     */
-    public static long incrAtomicValue(String key) {
-        RAtomicLong atomic = CLIENT.getAtomicLong(key);
-        return atomic.incrementAndGet();
-    }
-
-    /**
-     * 递减原子值
-     *
-     * @param key Redis键
-     * @return 当前值
-     */
-    public static long decrAtomicValue(String key) {
-        RAtomicLong atomic = CLIENT.getAtomicLong(key);
-        return atomic.decrementAndGet();
-    }
-
-    /**
-     * 获得缓存的基本对象列表
-     *
-     * @param pattern 字符串前缀
-     * @return 对象列表
-     */
-    public static Collection<String> keys(final String pattern) {
-        Stream<String> stream = CLIENT.getKeys().getKeysStreamByPattern(pattern);
-        return stream.collect(Collectors.toList());
-    }
-
-    /**
-     * 删除缓存的基本对象列表
-     *
-     * @param pattern 字符串前缀
-     */
-    public static void deleteKeys(final String pattern) {
-        CLIENT.getKeys().deleteByPattern(pattern);
-    }
-
-    /**
-     * 检查redis中是否存在key
-     *
-     * @param key 键
+     * 判断 key 是否存在
      */
     public static Boolean hasKey(String key) {
-        RKeys rKeys = CLIENT.getKeys();
-        return rKeys.countExists(key) > 0;
+        return getRedisTemplate().hasKey(key);
+    }
+
+    /**
+     * 设置 key 的过期时间
+     */
+    public static Boolean expire(String key, long timeout, TimeUnit unit) {
+        return getRedisTemplate().expire(key, timeout, unit);
+    }
+
+    /**
+     * 获取 key 的剩余过期时间（秒）
+     * <p>-1 表示永不过期，-2 表示 key 不存在</p>
+     */
+    public static Long getExpire(String key) {
+        return getRedisTemplate().getExpire(key);
+    }
+
+    /**
+     * 移除 key 的过期时间，使其永不过期
+     */
+    public static Boolean persist(String key) {
+        return getRedisTemplate().persist(key);
+    }
+
+    /**
+     * 按匹配模式查找 key（使用 SCAN，避免 KEYS 阻塞）
+     *
+     * @param pattern 匹配模式，如 {@code cache:*}
+     */
+    public static Set<String> keys(String pattern) {
+        final Set<String> result = new HashSet<>();
+        final ScanOptions options = ScanOptions.scanOptions().match(pattern).count(1000).build();
+        final StringRedisTemplate template = getRedisTemplate();
+        final RedisSerializer<?> keySerializer = template.getKeySerializer();
+        try (Cursor<byte[]> cursor = template.executeWithStickyConnection(connection -> connection.scan(options))) {
+            while (cursor.hasNext()) {
+                final Object key = keySerializer.deserialize(cursor.next());
+                if (key != null) {
+                    result.add(key.toString());
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 按匹配模式批量删除 key（使用 SCAN，避免 KEYS 阻塞）
+     *
+     * @return 删除的 key 数量
+     */
+    public static Long delete(String pattern) {
+        final Set<String> keySet = keys(pattern);
+        return keySet.isEmpty() ? 0L : getRedisTemplate().delete(keySet);
+    }
+
+    // ---------------------------------------------------------------------
+    // 数值增减
+    // ---------------------------------------------------------------------
+
+    /**
+     * 数值加 1
+     */
+    public static Long increment(String key) {
+        return getRedisTemplate().opsForValue().increment(key);
+    }
+
+    /**
+     * 数值增加指定整数
+     */
+    public static Long increment(String key, long delta) {
+        return getRedisTemplate().opsForValue().increment(key, delta);
+    }
+
+    /**
+     * 数值增加指定浮点数
+     */
+    public static Double increment(String key, double delta) {
+        return getRedisTemplate().opsForValue().increment(key, delta);
+    }
+
+    /**
+     * 数值减 1
+     */
+    public static Long decrement(String key) {
+        return increment(key, -1L);
+    }
+
+    /**
+     * 数值减少指定整数
+     */
+    public static Long decrement(String key, long delta) {
+        return increment(key, -delta);
+    }
+
+    /**
+     * 数值减少指定浮点数
+     */
+    public static Double decrement(String key, double delta) {
+        return increment(key, -delta);
+    }
+
+    /** {@link #increment(String)} 的简写 */
+    public static Long inc(String key) {
+        return increment(key);
+    }
+
+    /** {@link #increment(String, long)} 的简写 */
+    public static Long inc(String key, long delta) {
+        return increment(key, delta);
+    }
+
+    /** {@link #decrement(String)} 的简写 */
+    public static Long desc(String key) {
+        return decrement(key);
+    }
+
+    /** {@link #decrement(String, long)} 的简写 */
+    public static Long desc(String key, long delta) {
+        return decrement(key, delta);
+    }
+
+    // ---------------------------------------------------------------------
+    // Hash
+    // ---------------------------------------------------------------------
+
+    public static void hPut(String key, String hashKey, Object value) {
+        getRedisTemplate().opsForHash().put(key, hashKey, serialize(value));
+    }
+
+    public static void hPutAll(String key, Map<String, ?> map) {
+        if (map == null) {
+            return;
+        }
+        final Map<String, String> values = new LinkedHashMap<>();
+        for (Map.Entry<String, ?> entry : map.entrySet()) {
+            values.put(entry.getKey(), serialize(entry.getValue()));
+        }
+        getRedisTemplate().opsForHash().putAll(key, values);
+    }
+
+    public static Object hGet(String key, String hashKey) {
+        return deserialize((String) getRedisTemplate().opsForHash().get(key, hashKey));
+    }
+
+    public static <T> T hGet(String key, String hashKey, Class<T> type) {
+        return deserialize((String) getRedisTemplate().opsForHash().get(key, hashKey), type);
+    }
+
+    public static Map<Object, Object> hGetAll(String key) {
+        final Map<Object, Object> raw = getRedisTemplate().opsForHash().entries(key);
+        final Map<Object, Object> result = new LinkedHashMap<>();
+        for (Map.Entry<Object, Object> entry : raw.entrySet()) {
+            result.put(entry.getKey(), deserialize((String) entry.getValue()));
+        }
+        return result;
+    }
+
+    public static Long hDelete(String key, Object... hashKeys) {
+        return getRedisTemplate().opsForHash().delete(key, hashKeys);
+    }
+
+    public static Boolean hHasKey(String key, String hashKey) {
+        return getRedisTemplate().opsForHash().hasKey(key, hashKey);
+    }
+
+    public static Long hIncrement(String key, String hashKey, long delta) {
+        return getRedisTemplate().opsForHash().increment(key, hashKey, delta);
+    }
+
+    public static Double hIncrement(String key, String hashKey, double delta) {
+        return getRedisTemplate().opsForHash().increment(key, hashKey, delta);
+    }
+
+    public static Long hSize(String key) {
+        return getRedisTemplate().opsForHash().size(key);
+    }
+
+    public static Set<Object> hKeys(String key) {
+        return getRedisTemplate().opsForHash().keys(key);
+    }
+
+    public static List<Object> hValues(String key) {
+        final List<Object> raw = getRedisTemplate().opsForHash().values(key);
+        final List<Object> result = new ArrayList<>();
+        for (Object value : raw) {
+            result.add(deserialize((String) value));
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------------
+    // List
+    // ---------------------------------------------------------------------
+
+    public static Long lPush(String key, Object... values) {
+        return getRedisTemplate().opsForList().leftPushAll(key, toStrings(values));
+    }
+
+    public static Long rPush(String key, Object... values) {
+        return getRedisTemplate().opsForList().rightPushAll(key, toStrings(values));
+    }
+
+    public static Object lPop(String key) {
+        return deserialize(getRedisTemplate().opsForList().leftPop(key));
+    }
+
+    public static Object rPop(String key) {
+        return deserialize(getRedisTemplate().opsForList().rightPop(key));
+    }
+
+    public static List<Object> lRange(String key, long start, long end) {
+        final List<String> raw = getRedisTemplate().opsForList().range(key, start, end);
+        if (raw == null) {
+            return null;
+        }
+        final List<Object> result = new ArrayList<>();
+        for (String value : raw) {
+            result.add(deserialize(value));
+        }
+        return result;
+    }
+
+    public static Long lSize(String key) {
+        return getRedisTemplate().opsForList().size(key);
+    }
+
+    // ---------------------------------------------------------------------
+    // Set
+    // ---------------------------------------------------------------------
+
+    public static Long sAdd(String key, Object... values) {
+        return getRedisTemplate().opsForSet().add(key, toStrings(values));
+    }
+
+    public static Set<Object> sMembers(String key) {
+        final Set<String> raw = getRedisTemplate().opsForSet().members(key);
+        if (raw == null) {
+            return null;
+        }
+        final Set<Object> result = new HashSet<>();
+        for (String value : raw) {
+            result.add(deserialize(value));
+        }
+        return result;
+    }
+
+    public static Boolean sIsMember(String key, Object value) {
+        return getRedisTemplate().opsForSet().isMember(key, serialize(value));
+    }
+
+    public static Long sRemove(String key, Object... values) {
+        return getRedisTemplate().opsForSet().remove(key, toStrings(values));
+    }
+
+    public static Long sSize(String key) {
+        return getRedisTemplate().opsForSet().size(key);
+    }
+
+    public static Object sPop(String key) {
+        return deserialize(getRedisTemplate().opsForSet().pop(key));
+    }
+
+    // ---------------------------------------------------------------------
+    // ZSet
+    // ---------------------------------------------------------------------
+
+    public static Boolean zAdd(String key, Object value, double score) {
+        return getRedisTemplate().opsForZSet().add(key, serialize(value), score);
+    }
+
+    public static Set<Object> zRange(String key, long start, long end) {
+        return deserializeSet(getRedisTemplate().opsForZSet().range(key, start, end));
+    }
+
+    public static Set<Object> zReverseRange(String key, long start, long end) {
+        return deserializeSet(getRedisTemplate().opsForZSet().reverseRange(key, start, end));
+    }
+
+    public static Double zScore(String key, Object value) {
+        return getRedisTemplate().opsForZSet().score(key, serialize(value));
+    }
+
+    public static Long zRank(String key, Object value) {
+        return getRedisTemplate().opsForZSet().rank(key, serialize(value));
+    }
+
+    public static Long zRemove(String key, Object... values) {
+        return getRedisTemplate().opsForZSet().remove(key, toStrings(values));
+    }
+
+    public static Double zIncrementScore(String key, Object value, double delta) {
+        return getRedisTemplate().opsForZSet().incrementScore(key, serialize(value), delta);
+    }
+
+    public static Long zSize(String key) {
+        return getRedisTemplate().opsForZSet().size(key);
+    }
+
+    private static Set<Object> deserializeSet(Set<String> raw) {
+        if (raw == null) {
+            return null;
+        }
+        final Set<Object> result = new HashSet<>();
+        for (String value : raw) {
+            result.add(deserialize(value));
+        }
+        return result;
     }
 }

@@ -11,7 +11,7 @@ import javax.sql.DataSource;
 public class TokenStoreConfig {
 
     @Bean
-    @ConditionalOnMissingBean(DataSource.class)
+    @ConditionalOnMissingBean(value = {TokenStore.class, DataSource.class})
     public TokenStore localTokenStore(SysConfigProperties configProperties) throws Exception{
         return new LocalTokenStore(configProperties);
     }
