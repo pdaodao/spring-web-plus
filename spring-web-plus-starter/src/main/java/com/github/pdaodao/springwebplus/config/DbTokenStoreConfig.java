@@ -7,6 +7,7 @@ import com.github.pdaodao.springwebplus.dao.SysUserTokenDao;
 import com.github.pdaodao.springwebplus.service.DbTokenStore;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import javax.sql.DataSource;
 
