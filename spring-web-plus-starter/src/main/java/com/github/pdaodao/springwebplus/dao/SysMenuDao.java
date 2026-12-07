@@ -7,10 +7,8 @@ import com.github.pdaodao.springwebplus.base.query.QueryBuilder;
 import com.github.pdaodao.springwebplus.entity.SysMenu;
 import com.github.pdaodao.springwebplus.mapper.SysMenuMapper;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
-
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -41,7 +39,6 @@ public class SysMenuDao extends BaseDao<SysMenuMapper, SysMenu> {
      * @param id
      * @return
      */
-    @CacheEvict(allEntries = true)
     @Transactional(rollbackFor = Exception.class)
     public Boolean deleteById(final String id) {
         final SysMenu sysMenu = getById(id);
