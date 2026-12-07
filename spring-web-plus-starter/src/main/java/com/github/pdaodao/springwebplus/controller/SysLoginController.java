@@ -86,7 +86,7 @@ public class SysLoginController {
                 final List<SysMenu> menus =  menuService.roleMenus(role.getId());
                 list.addAll(menus);
             }
-            ret.setMenus(IdUtil.toTree(list, SysMenu::getPid, SysMenu::getId));
+            ret.setMenus(IdUtil.toTree(list, SysMenu::getId, SysMenu::getPid));
         }
         return ret;
     }
