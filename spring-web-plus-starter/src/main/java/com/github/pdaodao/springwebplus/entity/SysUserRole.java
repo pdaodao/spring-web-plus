@@ -1,5 +1,6 @@
 package com.github.pdaodao.springwebplus.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.github.pdaodao.springwebplus.base.frame.TableFieldIndex;
 import lombok.Data;
@@ -18,4 +19,18 @@ public class SysUserRole extends BaseEntity {
      */
     @TableFieldIndex
     private String roleId;
+
+    @TableField(exist = false)
+    private String roleName;
+
+    @TableField(exist = false)
+    private String roleTitle;
+
+    public SysRole toRole(){
+        final SysRole sysRole = new SysRole();
+        sysRole.setId(getRoleId());
+        sysRole.setName(getRoleName());
+        sysRole.setTitle(getRoleTitle());
+        return sysRole;
+    }
 }

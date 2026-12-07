@@ -30,10 +30,11 @@ public class SysRoleMenuDao extends BaseDao<SysRoleMenuMapper, SysRoleMenu> {
     }
 
     public boolean saveRoleMenus(final String roleId, final List<String> menuIds){
-        if(CollUtil.isEmpty(menuIds)){
-            return false;
-        }
+        // 先清空旧授权：即使 menuIds 为空也要生效（支持清空角色全部权限）
         remove(QueryBuilder.lambda(SysRoleMenu.class).eq(SysRoleMenu::getRoleId, roleId).build());
+        if(CollUtil.isEmpty(menuIds)){
+            return true;
+        }
         final List<SysRoleMenu> list = new ArrayList<>();
         for(final String m: menuIds){
             final SysRoleMenu rm = new SysRoleMenu();

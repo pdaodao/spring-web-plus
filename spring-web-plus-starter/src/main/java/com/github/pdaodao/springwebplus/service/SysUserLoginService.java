@@ -12,7 +12,6 @@ import com.github.pdaodao.springwebplus.pojo.UserPassword;
 import com.github.pdaodao.springwebplus.tool.util.Preconditions;
 import com.github.pdaodao.springwebplus.util.PasswordUtil;
 import lombok.AllArgsConstructor;
-import org.apache.commons.collections4.queue.PredicatedQueue;
 import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.util.List;
@@ -28,13 +27,15 @@ public class SysUserLoginService implements LoginService {
 
     @Override
     public CurrentUserInfo login(final LoginUserInfo loginInfo) {
+        // 1. 校验
         Preconditions.checkNotBlank(loginInfo.getUsername(), "用户名为空.");
         Preconditions.checkNotBlank(loginInfo.getPassword(), "密码为空.");
         Integer errorSize = loginErrorMap.getIfPresent(loginInfo.getUsername());
         Preconditions.assertTrue(errorSize != null && errorSize >= 5, "错误登录次数达到5次锁定30分钟");
-        final SysUser sysUser = sysUserService.infoWithRole(null, loginInfo.getUsername());
+        // 2.通过用户名获取用户信息
+        final SysUser sysUser = sysUserService.infoByUsername(loginInfo.getUsername());
         Preconditions.checkNotNull(sysUser, "用户不存在.");
-        // 校验密码
+        // 3. 校验密码
         final String encryptPassword = PasswordUtil.encrypt(loginInfo.getPassword(), sysUser.getSalt());
         final boolean success = StrUtil.equals(encryptPassword, sysUser.getPassword());
         if(success){
@@ -81,7 +82,8 @@ public class SysUserLoginService implements LoginService {
 
     @Override
     public List<SysRole> userRoles(String userId) {
-        return sysUserService.userRoles(userId);
+        final SysUser sysUser = sysUserService.infoWithRole(userId);
+        return sysUser.getRoleList();
     }
 
     public static void main(String[] args) {

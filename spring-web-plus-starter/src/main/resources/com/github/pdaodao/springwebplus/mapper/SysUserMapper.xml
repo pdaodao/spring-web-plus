@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
 <mapper namespace="com.github.pdaodao.springwebplus.mapper.SysUserMapper">
+    <resultMap id="SysUserBase"
+               type="com.github.pdaodao.springwebplus.entity.SysUser"
+               extends="mybatis-plus_SysUser"/>
+
     <resultMap id="SysUserRoles"
                type="com.github.pdaodao.springwebplus.entity.SysUser"
                extends="mybatis-plus_SysUser">
@@ -11,28 +15,42 @@
         </collection>
     </resultMap>
 
-    <select id="infoWithRole" resultMap="SysUserRoles">
-        select u.id, u.username, u.password, u.salt, u.nickname, u.avatar, u.create_time, u.phone,
-        u.pwd_update_time, u.last_login_time, u.login_ip, u.enabled,
-        r.name as r_name,
-        r.id as r_id, r.name as r_name,
-        r.title as r_title
+
+    <!--
+      用户分页列表：只查 sys_user 单表，保证分页条数与总数准确； 角色过滤用 EXISTS 子查询（不过滤时也一用户一行）；
+    -->
+    <select id="listByRole" resultMap="mybatis-plus_SysUser">
+        select u.id, u.username, u.nickname,u.city, u.wxid, u.avatar, u.create_time, u.phone,
+        u.pwd_update_time, u.last_login_time, u.login_ip, u.enabled
         from sys_user u
-        left join sys_user_role ur on ur.user_id = u.id
-        left join sys_role r on r.id = ur.role_id
         <where>
-            <if test="id != null">
-                and u.id = #{id}
+            <if test="qlike != null">
+                and (u.nickname like #{qlike} or u.username like #{qlike})
             </if>
-            <if test="username != null">
-                and u.username = #{username}
+            <if test="roleId != null and roleId != ''">
+                and exists (
+                select 1 from sys_user_role ur
+                where ur.user_id = u.id and ur.role_id = #{roleId}
+                )
             </if>
-            <if test="q != null">
-                and ( u.nickname like  #{q} or u.username like #{q} )
-            </if>
-            <if test="roleId != null">
-                and ur.role_id = #{roleId}
+            <if test="enabled != null">
+                and u.enabled = #{enabled}
             </if>
         </where>
+        order by u.create_time desc
+    </select>
+
+    <!-- 按用户 id 批量查角色，附带角色名称/标题，用于分页结果补齐 roleList -->
+    <select id="userRoleList" resultMap="com.github.pdaodao.springwebplus.mapper.SysUserRoleMapper.mybatis-plus_SysUserRole">
+        select ur.*, r.name as role_name, r.title as role_title
+        from sys_user_role ur
+        inner join sys_role r on r.id = ur.role_id
+        where
+        <if test="userIds != null and userIds.size() > 0">
+            ur.user_id in
+            <foreach collection="userIds" item="uid" open="(" separator="," close=")">
+                #{uid}
+            </foreach>
+        </if>
     </select>
 </mapper>

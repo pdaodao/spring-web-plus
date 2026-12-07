@@ -2,16 +2,12 @@ package com.github.pdaodao.springwebplus.dao;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.collection.ListUtil;
-import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.github.pdaodao.springwebplus.base.dao.BaseDao;
 import com.github.pdaodao.springwebplus.base.query.QueryBuilder;
 import com.github.pdaodao.springwebplus.entity.SysMenu;
 import com.github.pdaodao.springwebplus.mapper.SysMenuMapper;
-import com.github.pdaodao.springwebplus.query.SysMenuQuery;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.cache.annotation.CacheConfig;
 import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,18 +17,20 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Component
-@CacheConfig(cacheNames = "SysMenu")
 public class SysMenuDao extends BaseDao<SysMenuMapper, SysMenu> {
     @Autowired
     private SysRoleMenuDao roleMenuDao;
 
-    @Cacheable
-    public List<SysMenu> allList() {
-        return list();
+    public List<SysMenu> byRoleId(final String roleId){
+        return baseMapper.byRoleId(roleId);
+    }
+
+    public List<SysMenu> infoList(){
+        return list(QueryBuilder.lambda(SysMenu.class)
+                .build().orderByAsc(SysMenu::getSeq));
     }
 
     @Override
-    @CacheEvict(allEntries = true)
     public boolean save(SysMenu entity) {
         return super.save(entity);
     }

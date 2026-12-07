@@ -16,6 +16,7 @@ import com.github.pdaodao.springwebplus.tool.util.Preconditions;
 import com.github.pdaodao.springwebplus.util.PasswordUtil;
 import lombok.AllArgsConstructor;
 import org.springframework.cache.annotation.CacheConfig;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
@@ -31,11 +32,18 @@ public class SysUserService {
     private final SysRoleDao roleDao;
     private final SysUserRoleDao userRoleDao;
 
-    public SysUser infoWithRole(final String id, final String username) {
-        return sysUserDao.infoWithRole(id, username);
+    public SysUser infoByUsername(final String username){
+        Preconditions.checkNotBlank(username, "username is blank.");
+        return sysUserDao.infoWithRole(null, username);
     }
 
-    @Cacheable
+
+    @Cacheable(key = "#p0")
+    public SysUser infoWithRole(final String id) {
+        return sysUserDao.infoWithRole(id, null);
+    }
+
+
     public SysUser byWxid(final String wxOpenid){
         return sysUserDao.byWxid(wxOpenid);
     }
@@ -47,6 +55,7 @@ public class SysUserService {
      * @param sysUser
      * @return
      */
+    @CacheEvict(key = "#p0.id", condition = "#p0 != null and #p0.id != null")
     public boolean saveUser(final SysUser sysUser) {
         if (sysUser.getId() == null) {
             Preconditions.checkNotBlank(sysUser.getPassword(), "密码为空.");
@@ -58,16 +67,31 @@ public class SysUserService {
             sysUser.setPassword(null);
         }
         sysUserDao.save(sysUser);
+        // 用户角色关联：roleList 不为空时全量覆盖（传空列表即清空角色）
+        if (sysUser.getRoleList() != null) {
+            userRoleDao.remove(Wrappers.lambdaQuery(SysUserRole.class)
+                    .eq(SysUserRole::getUserId, sysUser.getId()));
+            for (final SysRole role : sysUser.getRoleList()) {
+                if (role == null || role.getId() == null) continue;
+                final SysUserRole ur = new SysUserRole();
+                ur.setUserId(sysUser.getId());
+                ur.setRoleId(role.getId());
+                userRoleDao.save(ur);
+            }
+        }
         return true;
     }
 
     /**
-     * 删除用户
+     * 删除用户（同时清理用户-角色关联）
      *
      * @param id
      * @return
      */
+    @CacheEvict(key = "#p0", condition = "#p0 != null")
     public boolean deleteById(final String id) {
+        userRoleDao.remove(Wrappers.lambdaQuery(SysUserRole.class)
+                .eq(SysUserRole::getUserId, id));
         return sysUserDao.removeById(id);
     }
 
@@ -81,8 +105,10 @@ public class SysUserService {
         return sysUserDao.getById(id);
     }
 
-    public List<SysUser> list(final SysUserQuery query) {
-        return sysUserDao.list(query);
+
+    /** 用户分页列表，带角色信息，支持 roleId 过滤 */
+    public List<SysUser> listWithRoles(final SysUserQuery query) {
+        return sysUserDao.listWithRoles(query);
     }
 
     /**
@@ -91,18 +117,18 @@ public class SysUserService {
      * @param sysUser
      * @return
      */
+    @CacheEvict(key = "#p0")
     public boolean updatePassword(final String userId, final String password) {
         return sysUserDao.updatePassword(userId, password);
     }
 
-    public List<SysRole> userRoles(final String userId){
-        final List<SysUserRole> rs = userRoleDao.userRoles(userId);
-        final List<SysRole> list = new ArrayList<>();
-        for(final SysUserRole r: rs){
-            final SysRole role = roleDao.info(r.getRoleId());
-            list.add(role);
-        }
-        return list;
+    /** 管理员重置密码：重新生成盐值后加密存储 */
+    @CacheEvict(key = "#p0")
+    public boolean resetPassword(final String userId, final String password) {
+        Preconditions.checkNotBlank(userId, "用户id不能为空");
+        Preconditions.checkNotBlank(password, "密码不能为空");
+        final String salt = RandomUtil.randomString(6);
+        return sysUserDao.resetPassword(userId, PasswordUtil.encrypt(password, salt), salt);
     }
 
     @Async

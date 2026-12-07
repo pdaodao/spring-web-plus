@@ -1,27 +1,33 @@
 package com.github.pdaodao.springwebplus.dao;
 
 import cn.hutool.core.util.ObjectUtil;
-import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.github.pdaodao.springwebplus.base.dao.BaseDao;
 import com.github.pdaodao.springwebplus.base.query.QueryBuilder;
+import com.github.pdaodao.springwebplus.base.util.RequestUtil;
 import com.github.pdaodao.springwebplus.entity.SysRole;
 import com.github.pdaodao.springwebplus.mapper.SysRoleMapper;
+import com.github.pdaodao.springwebplus.query.SysRoleQuery;
 import com.github.pdaodao.springwebplus.tool.util.Preconditions;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.cache.annotation.CacheConfig;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.List;
 
 
 @Component
-@CacheConfig(cacheNames = "SysRole")
 public class SysRoleDao extends BaseDao<SysRoleMapper, SysRole> {
     @Autowired
     private SysRoleMenuDao roleMenuDao;
 
-    @CacheEvict(allEntries = true)
+    public List<SysRole> infoList(final SysRoleQuery query) {
+        final List<SysRole> list = list(QueryBuilder.lambda(SysRole.class)
+                .eq(SysRole::getTeamId, RequestUtil.getTeamOrDefault())
+                .eq(SysRole::getIsSystem, query.getIsSystem())
+                .like(query.getQ(), SysRole::getTitle, SysRole::getName)
+                .build());
+        return list;
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public Boolean saveWithMenu(final SysRole role){
         super.save(role);
@@ -29,9 +35,10 @@ public class SysRoleDao extends BaseDao<SysRoleMapper, SysRole> {
         return true;
     }
 
-    @Cacheable
     public SysRole info(final String id){
+        if (id == null) return null;
         final SysRole role = getById(id);
+        if (role == null) return null;
         role.setMenuIds(roleMenuDao.roleMenuIds(id));
         return role;
     }
@@ -45,9 +52,5 @@ public class SysRoleDao extends BaseDao<SysRoleMapper, SysRole> {
         if (old != null) {
             Preconditions.checkArgument(ObjectUtil.equals(entity.getId(), old.getId()), "名称已存在");
         }
-    }
-
-    @CacheEvict(allEntries = true)
-    public void clearCache(){
     }
 }

@@ -1,5 +1,6 @@
 package com.github.pdaodao.springwebplus.controller;
 
+import cn.hutool.core.collection.CollUtil;
 import com.github.pdaodao.springwebplus.base.auth.IgnoreLogin;
 import com.github.pdaodao.springwebplus.base.auth.LoginUtil;
 import com.github.pdaodao.springwebplus.base.pojo.RichUserInfo;
@@ -8,28 +9,26 @@ import com.github.pdaodao.springwebplus.base.pojo.LoginUserInfo;
 import com.github.pdaodao.springwebplus.base.pojo.TokenInfo;
 import com.github.pdaodao.springwebplus.base.util.IdUtil;
 import com.github.pdaodao.springwebplus.base.util.RequestUtil;
-import com.github.pdaodao.springwebplus.dao.SysMenuDao;
 import com.github.pdaodao.springwebplus.entity.SysMenu;
 import com.github.pdaodao.springwebplus.entity.SysRole;
 import com.github.pdaodao.springwebplus.entity.SysUser;
 import com.github.pdaodao.springwebplus.pojo.UserPassword;
+import com.github.pdaodao.springwebplus.pojo.UserPermissionVO;
 import com.github.pdaodao.springwebplus.service.LoginService;
+import com.github.pdaodao.springwebplus.service.SysMenuService;
 import com.github.pdaodao.springwebplus.service.SysUserService;
 import com.github.pdaodao.springwebplus.tool.util.BeanUtils;
 import com.github.pdaodao.springwebplus.tool.util.Preconditions;
 import com.github.pdaodao.springwebplus.util.Constant;
-import com.github.pdaodao.springwebplus.util.UserUtil;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
-import org.apache.coyote.Request;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 @RestController
 @Tag(name = "用户登录")
@@ -38,7 +37,7 @@ import java.util.Set;
 public class SysLoginController {
     private final LoginService loginService;
     private final SysUserService sysUserService;
-    private final SysMenuDao menuDao;
+    private final SysMenuService menuService;
 
     @PostMapping
     @IgnoreLogin
@@ -59,31 +58,37 @@ public class SysLoginController {
     }
 
     @GetMapping("profile")
-    @Operation(summary = "当前用户信息")
+    @Operation(summary = "当前用户信息（不含菜单，菜单走 /permissions）")
     public RichUserInfo profile() {
         final CurrentUserInfo currentUserInfo = RequestUtil.getCurrentUser();
         Preconditions.checkNotNull(currentUserInfo, "请重新登录.");
         final RichUserInfo rr = new RichUserInfo();
         BeanUtils.copyProperties(currentUserInfo, rr);
-
-        final List<SysRole> roles = loginService.userRoles(rr.getId());
-        rr.setRoles(BeanUtils.copyToList(roles, SysRole.class, "menuIds", "menus"));
-        final List<SysMenu> allMenus = BeanUtils.copyToList(menuDao.allList(), SysMenu.class);
-        List<SysMenu> menus = allMenus;
-        if(!UserUtil.isRoleInfoRoot(roles)){
-            final Set<String> ids = new HashSet<>();
-            for(final SysRole r: roles){
-                if(r.getMenuIds() != null){
-                    ids.addAll(r.getMenuIds());
-                }
-            }
-            final SysMenu root = new SysMenu();
-            SysMenu.collectByIds(allMenus, ids, root);
-            menus = root.getChildren();
-        }
-        final List<SysMenu> menuTree = IdUtil.toTree(menus, SysMenu::getId, SysMenu::getPid);;
-        rr.setMenus(menuTree);
+        final SysUser sysUser = sysUserService.infoWithRole(currentUserInfo.getId());
+        rr.setUserNickname(sysUser.getNickname());
+        rr.setUsername(sysUser.getUsername());
+        rr.setAvatar(sysUser.getAvatar());
+        rr.setRoles(sysUser.getRoleList());
         return rr;
+    }
+
+    @GetMapping("permissions")
+    @Operation(summary = "当前用户权限快照（角色 + 菜单树，按用户缓存）")
+    public UserPermissionVO permissions() {
+        final CurrentUserInfo currentUserInfo = RequestUtil.getCurrentUser();
+        Preconditions.checkNotNull(currentUserInfo, "请重新登录.");
+        final SysUser sysUser = sysUserService.infoWithRole(currentUserInfo.getId());
+        final UserPermissionVO ret = new UserPermissionVO();
+        ret.setRoles(sysUser.getRoleList());
+        if(CollUtil.isNotEmpty(sysUser.getRoleList())){
+            final List<SysMenu> list = new ArrayList<>();
+            for(final SysRole role: sysUser.getRoleList()){
+                final List<SysMenu> menus =  menuService.roleMenus(role.getId());
+                list.addAll(menus);
+            }
+            ret.setMenus(IdUtil.toTree(list, SysMenu::getPid, SysMenu::getId));
+        }
+        return ret;
     }
 
     @PostMapping("/logout")

@@ -14,4 +14,7 @@ public class SysUserQuery extends PageRequestParam {
 
     @Schema(description = "角色id")
     private String roleId;
+
+    @Schema(description = "状态，0：禁用，1：启用")
+    private Boolean enabled;
 }
